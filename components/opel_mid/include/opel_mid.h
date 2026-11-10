@@ -30,8 +30,10 @@ extern "C"
     /**
      * @brief Device configuration passed to opel_mid_init().
      *
-     * All three lines (SDA, SCL, MRQ) must be open-drain capable GPIOs.
-     * The display provides its own pull-up resistors on the slave side.
+     * All three lines (SDA, SCL, MRQ) must support input and output modes.
+     * Both high and low levels are driven explicitly as push-pull outputs.
+     * SDA switches to input mode only for slave handshakes and ACKs.
+     * Wiring must tolerate push-pull signalling; clock stretching is unsupported.
      */
     typedef struct
     {
@@ -88,7 +90,7 @@ extern "C"
     /**
      * @brief Initialise the library and configure GPIO pins.
      *
-     * All three GPIO lines are configured as open-drain outputs and set idle-high.
+     * All three GPIO lines are explicitly driven idle-high after configuration.
      *
      * @param[in]  config     Pointer to a populated configuration structure.
      * @param[out] out_handle Handle to pass to all other API functions.

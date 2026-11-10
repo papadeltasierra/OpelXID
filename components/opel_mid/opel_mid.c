@@ -29,20 +29,19 @@ static const char *TAG = "opel_mid";
  * https://wiki.carluccio.de/index.php/Opel_TID.
  * Minimums are used throughout; increase if the display proves unreliable.
  */
-#define T_SCL_HIGH_US 75u              // 50u              /* TSCLHmin */
-#define T_SCL_LOW_US 75u               // 50u               /* TSCLLmin */
-#define T_SETUP_US 5u                  /* Ts (data setup before SCL high) */
-#define T_HOLD_US 5u                   /* Th (data hold after SCL low) */
-#define T_MRQ_US 100u                  /* Generic MRQ pulse width */
-#define T_SDA_WAIT_US 100u             /* Poll interval waiting for slave SDA response */
-#define T_SDA_TIMEOUT_US 15000u        /* T1max: slave must respond within 15 ms */
-#define T_POWER_ON_T1_MS 100u          /* Power-on test T1 minimum */
-#define T_POWER_ON_T2_US 500u          /* Power-on test T2 minimum */
-#define T_POWER_ON_T3_US 1000u         /* Power-on test T3 minimum */
-#define T_SCL_STRETCH_TIMEOUT_US 1000u /* Clock stretching timeout (1 ms) */
-#define T_ACK_CONTROL_US 500u          /* SDA release time for ACK cycle */
-#define T_BYTE_START_US 100u           /* SDA-high marker before each byte */
-#define OPEL_MID_RDS_CT_GROUP 0x47u    /* RDS Clock Time group identifier */
+#define T_SCL_HIGH_US 75u           // 50u              /* TSCLHmin */
+#define T_SCL_LOW_US 75u            // 50u               /* TSCLLmin */
+#define T_SETUP_US 5u               /* Ts (data setup before SCL high) */
+#define T_HOLD_US 5u                /* Th (data hold after SCL low) */
+#define T_MRQ_US 100u               /* Generic MRQ pulse width */
+#define T_SDA_WAIT_US 100u          /* Poll interval waiting for slave SDA response */
+#define T_SDA_TIMEOUT_US 15000u     /* T1max: slave must respond within 15 ms */
+#define T_POWER_ON_T1_MS 100u       /* Power-on test T1 minimum */
+#define T_POWER_ON_T2_US 500u       /* Power-on test T2 minimum */
+#define T_POWER_ON_T3_US 1000u      /* Power-on test T3 minimum */
+#define T_ACK_CONTROL_US 500u       /* SDA release time for ACK cycle */
+#define T_BYTE_START_US 100u        /* SDA-high marker before each byte */
+#define OPEL_MID_RDS_CT_GROUP 0x47u /* RDS Clock Time group identifier */
 
 /* Define for opel_mid10_send frame structure: address + data/mode bytes */
 #define OPEL_MID_RDS_FRAME_BYTES 11u /* Total data/mode bytes in RDS frame */
@@ -59,12 +58,19 @@ struct opel_mid_dev_t
 
 /* ── GPIO helpers ─────────────────────────────────────────────────────────── */
 
-static inline void sda_high(const opel_mid_config_t *c) { gpio_set_level(c->pin_sda, 1); }
-static inline void sda_low(const opel_mid_config_t *c) { gpio_set_level(c->pin_sda, 0); }
-static inline void scl_high(const opel_mid_config_t *c) { gpio_set_level(c->pin_scl, 1); }
-static inline void scl_low(const opel_mid_config_t *c) { gpio_set_level(c->pin_scl, 0); }
-static inline void mrq_high(const opel_mid_config_t *c) { gpio_set_level(c->pin_mrq, 1); }
-static inline void mrq_low(const opel_mid_config_t *c) { gpio_set_level(c->pin_mrq, 0); }
+static inline void pin_drive(gpio_num_t pin, uint32_t level)
+{
+    gpio_set_level(pin, level);
+    gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT);
+}
+
+static inline void sda_high(const opel_mid_config_t *c) { pin_drive(c->pin_sda, 1); }
+static inline void sda_low(const opel_mid_config_t *c) { pin_drive(c->pin_sda, 0); }
+static inline void sda_release(const opel_mid_config_t *c) { gpio_set_direction(c->pin_sda, GPIO_MODE_INPUT); }
+static inline void scl_high(const opel_mid_config_t *c) { pin_drive(c->pin_scl, 1); }
+static inline void scl_low(const opel_mid_config_t *c) { pin_drive(c->pin_scl, 0); }
+static inline void mrq_high(const opel_mid_config_t *c) { pin_drive(c->pin_mrq, 1); }
+static inline void mrq_low(const opel_mid_config_t *c) { pin_drive(c->pin_mrq, 0); }
 static inline int get_sda(const opel_mid_config_t *c) { return gpio_get_level(c->pin_sda); }
 static inline int get_scl(const opel_mid_config_t *c) { return gpio_get_level(c->pin_scl); }
 static inline int get_mrq(const opel_mid_config_t *c) { return gpio_get_level(c->pin_mrq); }
@@ -184,6 +190,8 @@ static esp_err_t wait_sda(const opel_mid_config_t *cfg, int expected)
  */
 static esp_err_t bus_start(const opel_mid_config_t *cfg)
 {
+    sda_release(cfg);
+
     /* [1] 1. Master sets MRQ low */
     mrq_low(cfg);
     ets_delay_us(T_MRQ_US);
@@ -231,11 +239,11 @@ static esp_err_t bus_start(const opel_mid_config_t *cfg)
  *   – For each of the 8 bits (MSB first):\n *       1. Drive SDA to bit value
  *       2. Wait Ts (≥ 5 µs) for setup
  *       3. Set SCL high
- *       4. Wait for slave to release SCL (clock stretching) or timeout
+ *       4. Hold SCL high (clock stretching is not supported)
  *       5. Set SCL low, hold ≥ 50 µs (TSCLLmin)
  *       6. Wait Th (≥ 5 µs) for hold before next bit\n *
  * After all 8 bits, perform ACK cycle (§Bestätigung am Ende des Bytes):
- *       7. Release SDA (pull high via open-drain)
+ *       7. Release SDA (input mode; external pull-up raises the line)
  *       8. Set SCL high
  *       9. Wait ≥ 50 µs, then read SDA:\n *          – SDA low = ACK (parity OK)\n *          – SDA high = NACK (parity error)\n *      10. Set SCL low
  *      11. SDA remains at slave's control momentarily, then revert to low\n *
@@ -273,25 +281,6 @@ static esp_err_t bus_send_byte(const opel_mid_config_t *cfg,
         /* 3. Set SCL high */
         scl_high(cfg);
 
-        /* 4. Wait for slave to release SCL (clock stretching) with timeout.
-         *    The slave may hold SCL low to signal "I'm busy", but must
-         *    release it within a reasonable time. Per the spec, SCL must
-         *    be high for at least T_SCL_HIGH_US (50 µs), so we use a safety
-         *    margin. If exceeded, this indicates a fault. */
-        uint32_t elapsed_us = 0u;
-        while (get_scl(cfg) == 0 && elapsed_us < T_SCL_STRETCH_TIMEOUT_US)
-        {
-            ets_delay_us(10u);
-            elapsed_us += 10u;
-        }
-        if (elapsed_us >= T_SCL_STRETCH_TIMEOUT_US)
-        {
-            /* SCL stuck low: slave is unresponsive or bus is shorted. */
-            ESP_LOGE(TAG, "SCL clock stretch timeout at bit %d (possibly shorted to ground)", bit_idx);
-            scl_high(cfg); /* Release SCL to try to recover */
-            return ESP_ERR_INVALID_RESPONSE;
-        }
-
         ets_delay_us(T_SCL_HIGH_US);
 
         /* 5. Set SCL low */
@@ -304,8 +293,8 @@ static esp_err_t bus_send_byte(const opel_mid_config_t *cfg,
 
     /* ── ACK cycle ─────────────────────────────────────────────────────────── */
 
-    /* 7. (3) Release SDA (open-drain pull-up) */
-    sda_high(cfg);
+    /* 7. (3) Release SDA (input mode) */
+    sda_release(cfg);
     ets_delay_us(T_ACK_CONTROL_US); /* Allow slave to take control of SDA */
 
     // At this point the slave will pull SDA low for an ACK or leave high for a NACK.
@@ -323,7 +312,7 @@ static esp_err_t bus_send_byte(const opel_mid_config_t *cfg,
 
     // (8) Slave releases SDA high
 
-    // /* 11. (8) Master reclaims SDA (open-drain pull-down) */
+    // /* 11. (8) Master reclaims SDA (output low) */
     // sda_low(cfg);
     // ets_delay_us(T_HOLD_US);
 
@@ -451,14 +440,14 @@ esp_err_t opel_mid_init(const opel_mid_config_t *config,
         dev->data_bytes = OPEL_MID_DATA_BYTES_10;
     }
 
-    /* Configure all three lines as open-drain outputs, initially idle-high.
+    /* Configure all three lines as inputs before explicitly driving idle-high.
      * The display supplies pull-up resistors on the slave side (§Elektrische
      * Daten: High > 4 V, Low < 1 V). */
     gpio_config_t io = {
         .pin_bit_mask = (1ULL << config->pin_sda) |
                         (1ULL << config->pin_scl) |
                         (1ULL << config->pin_mrq),
-        .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+        .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
@@ -520,9 +509,9 @@ esp_err_t opel_mid_power_on(opel_mid_handle_t handle)
      *   – Signal appears on wrong line → cross-short between lines
      *
      * The sequence:
-     *   - SDA high (release)
-     *   - SCL high (release)
-     *   - MRQ high (release)
+     *   - SDA high (drive)
+     *   - SCL high (drive)
+     *   - MRQ high (drive)
      *   - Wait T1 (≥ 100 ms)
      *   - SDA, SCL, MRQ all expected high
      *   - SDA low (pull)
@@ -530,31 +519,31 @@ esp_err_t opel_mid_power_on(opel_mid_handle_t handle)
      *   - MRQ low (pull)
      *   - Wait T2 (≥ 500 µs)
      *   - SDA, SCL, MRQ all expected low
-     *   - SDA high (release)
-     *   - SCL high (release)
-     *   - MRQ high (release)
+     *   - SDA high (drive)
+     *   - SCL high (drive)
+     *   - MRQ high (drive)
      *   - SDA, SCL, MRQ all expected high
      *   - Wait T2 (≥ 500 µs)
      *   - SDA low (pull)
      *   - Wait T2 (≥ 500 µs)
      *   - SDQ expected low, SCL/MRQ expected high
-     *   - SDA release (high)
+     *   - SDA drive high
      *   - Wait T2 (≥ 500 µs)
      *   - SDA, SCL, MRQ all expected high
      *   - SCL low (pull)
      *   - Wait T2 (≥ 500 µs)
      *   - SCL expected low, SDA/MRQ expected high
-     *   - SCL release (high)
+     *   - SCL drive high
      *   - Wait T2 (≥ 500 µs)
      *   - SDA, SCL, MRQ all expected high
      *   - MRQ low (pull)
      *   - Wait T2 (≥ 500 µs)
      *   - MRQ expected low, SDA/SCL expected high
-     *   - MRQ release (high)
+     *   - MRQ drive high
      *   - Wait T3 (≥ 1 ms)
-     *   - SDA high (release)
-     *   - SCL high (release)
-     *   - MRQ high (release)
+     *   - SDA high (drive)
+     *   - SCL high (drive)
+     *   - MRQ high (drive)
      */
 
     sda_high(cfg);
@@ -602,7 +591,7 @@ esp_err_t opel_mid_power_on(opel_mid_handle_t handle)
 
     sda_high(cfg);
     ets_delay_us(T_POWER_ON_T2_US);
-    ret = expect_bus_levels(cfg, 1, 1, 1, "power-on step 5 SDA-release check");
+    ret = expect_bus_levels(cfg, 1, 1, 1, "power-on step 5 SDA-high check");
     if (ret != ESP_OK)
     {
         bus_reset_to_idle(cfg);
@@ -620,7 +609,7 @@ esp_err_t opel_mid_power_on(opel_mid_handle_t handle)
 
     scl_high(cfg);
     ets_delay_us(T_POWER_ON_T2_US);
-    ret = expect_bus_levels(cfg, 1, 1, 1, "power-on step 7 SCL-release check");
+    ret = expect_bus_levels(cfg, 1, 1, 1, "power-on step 7 SCL-high check");
     if (ret != ESP_OK)
     {
         bus_reset_to_idle(cfg);
