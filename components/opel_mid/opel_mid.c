@@ -29,8 +29,8 @@ static const char *TAG = "opel_mid";
  * https://wiki.carluccio.de/index.php/Opel_TID.
  * Minimums are used throughout; increase if the display proves unreliable.
  */
-#define T_SCL_HIGH_US 50u              /* TSCLHmin */
-#define T_SCL_LOW_US 50u               /* TSCLLmin */
+#define T_SCL_HIGH_US 75u              // 50u              /* TSCLHmin */
+#define T_SCL_LOW_US 75u               // 50u               /* TSCLLmin */
 #define T_SETUP_US 5u                  /* Ts (data setup before SCL high) */
 #define T_HOLD_US 5u                   /* Th (data hold after SCL low) */
 #define T_MRQ_US 100u                  /* Generic MRQ pulse width */
@@ -41,6 +41,7 @@ static const char *TAG = "opel_mid";
 #define T_POWER_ON_T3_US 1000u         /* Power-on test T3 minimum */
 #define T_SCL_STRETCH_TIMEOUT_US 1000u /* Clock stretching timeout (1 ms) */
 #define T_ACK_CONTROL_US 500u          /* SDA release time for ACK cycle */
+#define T_BYTE_START_US 100u           /* SDA-high marker before each byte */
 #define OPEL_MID_RDS_CT_GROUP 0x47u    /* RDS Clock Time group identifier */
 
 /* Define for opel_mid10_send frame structure: address + data/mode bytes */
@@ -171,7 +172,7 @@ static esp_err_t wait_sda(const opel_mid_config_t *cfg, int expected)
  *
  * Sequence (§Datenübertragung, steps 1–6):
  *   1. Master sets MRQ low
- *   2. Slave pulls SDA low          (wait up to T_SDA_TIMEOUT_US, T1 = 100 µs–15 ms)
+ *   2. Slave pulls SDA low          (wait up to T_SDA_TIMEOUT_US, T1 = 100µs–15 ms)
  *   3. Master sets MRQ high         (hold ≥ 100 µs)
  *   4. Slave releases SDA high      (wait T4 = 100 µs–200 µs)
  *   5. Master pulls SDA low         (T5 = 100 µs–500 µs)
@@ -242,8 +243,17 @@ static esp_err_t bus_start(const opel_mid_config_t *cfg)
  * @param byte Byte to send (bit 0 is parity, bits[7:1] are data).
  * @return ESP_OK on ACK, ESP_ERR_INVALID_RESPONSE on NACK/parity error.
  */
-static esp_err_t bus_send_byte(const opel_mid_config_t *cfg, uint8_t byte)
+static esp_err_t bus_send_byte(const opel_mid_config_t *cfg,
+                               uint8_t byte,
+                               bool byte_start_marker)
 {
+    if (byte_start_marker)
+    {
+        /* Mark the start of payload bytes while SCL is low. */
+        sda_high(cfg);
+        ets_delay_us(T_BYTE_START_US);
+    }
+
     /* Send 8 bits, MSB first. */
     for (int bit_idx = 7; bit_idx >= 0; --bit_idx)
     {
@@ -294,26 +304,28 @@ static esp_err_t bus_send_byte(const opel_mid_config_t *cfg, uint8_t byte)
 
     /* ── ACK cycle ─────────────────────────────────────────────────────────── */
 
-    /* 7. Release SDA (open-drain pull-up) */
+    /* 7. (3) Release SDA (open-drain pull-up) */
     sda_high(cfg);
     ets_delay_us(T_ACK_CONTROL_US); /* Allow slave to take control of SDA */
 
     // At this point the slave will pull SDA low for an ACK or leave high for a NACK.
 
-    /* 8. Set SCL high */
+    /* 8. (4) Set SCL high */
     scl_high(cfg);
     ets_delay_us(T_SCL_HIGH_US);
 
-    /* 9. Read ACK bit: slave pulls SDA low if parity OK, stays high on error */
+    /* Read ACK bit: slave pulls SDA low for ACK, leaves it high for NACK. */
     int ack_bit = get_sda(cfg);
 
-    /* 10. Set SCL low */
+    /* 10. (7) Set SCL low indicating master has read ACK/NACK */
     scl_low(cfg);
     ets_delay_us(T_SCL_LOW_US);
 
-    /* 11. Master reclaims SDA (open-drain pull-down) */
-    sda_low(cfg);
-    ets_delay_us(T_HOLD_US);
+    // (8) Slave releases SDA high
+
+    // /* 11. (8) Master reclaims SDA (open-drain pull-down) */
+    // sda_low(cfg);
+    // ets_delay_us(T_HOLD_US);
 
     return (ack_bit == 0) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
@@ -366,14 +378,15 @@ static esp_err_t bus_stop(const opel_mid_config_t *cfg)
  * @return ESP_OK on success, ESP_ERR_INVALID_RESPONSE after all retries.
  */
 static esp_err_t bus_send_byte_with_retry(const opel_mid_config_t *cfg,
-                                          uint8_t byte)
+                                          uint8_t byte,
+                                          bool byte_start_marker)
 {
     /* Apply odd parity to the raw byte */
     uint8_t byte_with_parity = apply_odd_parity(byte);
 
     for (unsigned i = 0u; i < OPEL_MID_MAX_RETRIES; i++)
     {
-        esp_err_t ret = bus_send_byte(cfg, byte_with_parity);
+        esp_err_t ret = bus_send_byte(cfg, byte_with_parity, byte_start_marker);
         if (ret == ESP_OK)
         {
             return ESP_OK;
@@ -699,7 +712,7 @@ esp_err_t opel_mid_send(opel_mid_handle_t handle,
     }
 
     /* 1. Slave address */
-    ret = bus_send_byte_with_retry(cfg, addr_byte);
+    ret = bus_send_byte_with_retry(cfg, addr_byte, false);
     if (ret != ESP_OK)
     {
         ESP_LOGE(TAG, "opel_mid_send: address byte transmission failed (0x%02X)", addr_byte);
@@ -708,10 +721,13 @@ esp_err_t opel_mid_send(opel_mid_handle_t handle,
         return ret;
     }
 
+    /* The display accepts the address while MRQ is high; data follows with MRQ low. */
+    mrq_low(cfg);
+
     /* 2. Symbol bytes (2 for TID-8, 3 for TID-10/MID) */
     for (uint8_t i = 0u; i < dev->sym_bytes; i++)
     {
-        ret = bus_send_byte_with_retry(cfg, sym[i]);
+        ret = bus_send_byte_with_retry(cfg, sym[i], true);
         if (ret != ESP_OK)
         {
             ESP_LOGE(TAG, "opel_mid_send: symbol byte %u transmission failed (0x%02X)", i, sym[i]);
@@ -726,7 +742,7 @@ esp_err_t opel_mid_send(opel_mid_handle_t handle,
     for (uint8_t i = 0u; i < dev->data_bytes; i++)
     {
         char c = (i < text_len) ? text[i] : ' ';
-        ret = bus_send_byte_with_retry(cfg, char_to_display_byte(c));
+        ret = bus_send_byte_with_retry(cfg, char_to_display_byte(c), true);
         if (ret != ESP_OK)
         {
             ESP_LOGE(TAG, "opel_mid_send: data byte %u transmission failed (char='%c')", i, c);
@@ -769,7 +785,7 @@ esp_err_t opel_mid10_send(opel_mid_handle_t handle,
     }
 
     /* 1. Slave address */
-    ret = bus_send_byte_with_retry(cfg, addr_byte);
+    ret = bus_send_byte_with_retry(cfg, addr_byte, false);
     if (ret != ESP_OK)
     {
         ESP_LOGE(TAG, "opel_mid10_send: address byte transmission failed (0x%02X)", addr_byte);
@@ -778,10 +794,13 @@ esp_err_t opel_mid10_send(opel_mid_handle_t handle,
         return ret;
     }
 
+    /* The display accepts the address while MRQ is high; data follows with MRQ low. */
+    mrq_low(cfg);
+
     /* 2. Data/mode bytes */
     for (uint8_t i = 0u; i < OPEL_MID_RDS_FRAME_BYTES; i++)
     {
-        ret = bus_send_byte_with_retry(cfg, data[i]);
+        ret = bus_send_byte_with_retry(cfg, data[i], true);
         if (ret != ESP_OK)
         {
             ESP_LOGE(TAG, "opel_mid10_send: data byte %u transmission failed (data=0x%02X)", i, data[i]);
@@ -856,7 +875,7 @@ esp_err_t opel_mid_set_time(opel_mid_handle_t handle,
 
     for (size_t i = 0u; i < sizeof(rawPacket); i++)
     {
-        ret = bus_send_byte_with_retry(cfg, rawPacket[i]);
+        ret = bus_send_byte_with_retry(cfg, rawPacket[i], true);
         if (ret != ESP_OK)
         {
             ESP_LOGE(TAG, "opel_mid_set_time: frame byte %u failed (0x%02X)", (unsigned)i, rawPacket[i]);
