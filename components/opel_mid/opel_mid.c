@@ -824,26 +824,27 @@ esp_err_t opel_mid_set_time(opel_mid_handle_t handle,
 {
     if (!handle || !rds_time_block)
     {
+        ESP_LOGE(TAG, "Time sync requires handle and RDS time block");
         return ESP_ERR_INVALID_ARG;
     }
 
     struct opel_mid_dev_t *dev = handle;
     const opel_mid_config_t *cfg = &dev->config;
 
-    /* Decode 4-byte RDS time block into components */
-    uint8_t offset_byte = rds_time_block[0] & 0x1F;
-    uint8_t mjd_bits_16_14 = (rds_time_block[0] >> 5) & 0x07;
-    uint8_t utc_minute = rds_time_block[1] & 0x3F;
-    uint8_t mjd_bits_13_12 = (rds_time_block[1] >> 6) & 0x03;
-    uint8_t utc_hour = rds_time_block[2] & 0x1F;
-    uint8_t mjd_bits_11_9 = (rds_time_block[2] >> 5) & 0x07;
-    uint8_t mjd_bits_8_1 = rds_time_block[3];
-
-    /* Reconstruct 17-bit MJD from scattered bits */
-    uint32_t mjd = ((uint32_t)mjd_bits_16_14 << 14) |
-                   ((uint32_t)mjd_bits_13_12 << 12) |
-                   ((uint32_t)mjd_bits_11_9 << 9) |
-                   ((uint32_t)mjd_bits_8_1 << 1);
+    /* Packed clock-time fields, MSB first, with six trailing padding bits. */
+    uint32_t mjd = ((uint32_t)rds_time_block[0] << 9) |
+                   ((uint32_t)rds_time_block[1] << 1) |
+                   (rds_time_block[2] >> 7);
+    uint8_t utc_hour = (rds_time_block[2] >> 2) & 0x1Fu;
+    uint8_t utc_minute = (uint8_t)(((rds_time_block[2] & 0x03u) << 4) |
+                                  (rds_time_block[3] >> 4));
+    uint8_t offset_byte = (uint8_t)(((rds_time_block[3] & 0x0Fu) << 2) |
+                                   (rds_time_block[4] >> 6));
+    if (utc_hour > 23u || utc_minute > 59u)
+    {
+        ESP_LOGE(TAG, "Invalid RDS UTC time: %02u:%02u", utc_hour, utc_minute);
+        return ESP_ERR_INVALID_ARG;
+    }
 
     /* Decode offset: sign bit in bit 5, value in bits[4:0] */
     int8_t local_offset_half_hours = (int8_t)((offset_byte & 0x20) ? -(offset_byte & 0x1F) : (offset_byte & 0x1F));

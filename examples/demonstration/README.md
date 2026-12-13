@@ -121,8 +121,16 @@ System UTC time set to 2026-08-06T12:51:00Z
 Stored UTC offset: +01:00 (3600 seconds)
 
 opelxid> time-sync
-Time sync sent: MJD=61257 UTC=2026-08-06T12:51:00Z offset=+01:00
+Time sync sent (clock payload): [0x77 0xA4 0xB3 0x30 0x80]
+  MJD=61257 UTC=2026-08-06T12:51:00Z offset=+01:00
 ```
+
+The demo supplies the same packed five-byte clock-time payload as Zafira:
+17-bit MJD, 5-bit UTC hour, 6-bit UTC minute, 1-bit offset sign, and 5-bit
+half-hour offset magnitude, followed by six zero padding bits. This is not
+raw RDS block data. The library converts it into the display frame, preserving
+odd MJD dates and negative UTC offsets. The function signature is unchanged,
+but callers must supply five bytes rather than the former four-byte layout.
 
 ## See Also
 

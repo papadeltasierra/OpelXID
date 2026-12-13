@@ -178,27 +178,28 @@ extern "C"
                               const uint8_t *data);
 
     /**
-     * @brief Send an RDS-style clock/time update frame with exact RDS byte stream.
+     * @brief Send a clock/time update from a packed five-byte payload.
      *
-     * Sends a time/date frame containing the exact RDS byte stream as would be
-     * received from an RDS radio receiver. In real-world applications, these 4 bytes
-     * would come directly from an RDS tuner's Clock Time (CT) group decoder.
+     * Decodes the packed clock-time payload used by Zafira and encodes an eight-byte
+     * display frame. UTC and the signed local offset are transmitted separately.
      *
-     * Packet format:
-     *   Byte 0: 0x47 (RDS CT group identifier)
-     *   Bytes 1-4: Exact RDS time block from receiver
-     *     - Offset field (bits encode local time offset in 30-minute steps)
-     *     - UTC minute (0–59)
-     *     - UTC hour (0–23)
-     *     - MJD (Modified Julian Date) bits
+     * Input fields are packed MSB first, not raw RDS block bytes:
+     *   Byte 0: [MJD bits 16-9(8)]
+     *   Byte 1: [MJD bits 8-1(8)]
+     *   Byte 2: [MJD bit 0(1) | UTC hour(5) | UTC minute bits 5-4(2)]
+     *   Byte 3: [UTC minute bits 3-0(4) | offset sign(1) | magnitude bits 4-2(3)]
+     *   Byte 4: [magnitude bits 1-0(2) | padding(6)]
+     * Senders must zero the padding bits; the decoder ignores them.
+     * Offset magnitude is in half-hours (0-31); sign 1 means west/negative.
+     * Seconds are not represented.
      *
      * @param handle         Handle obtained from opel_mid_init().
-     * @param rds_time_block Pointer to 4-byte RDS Clock Time block.
-     *                       Layout: [offset | minute | hour | mjd_bits]
-     *                       These bytes should come directly from an RDS decoder.
+     * @param rds_time_block Pointer to at least five bytes in the layout above.
+     *                       The former four-byte layout is no longer supported.
      *
      * @return ESP_OK              on success.
-     * @return ESP_ERR_INVALID_ARG if handle or rds_time_block is NULL.
+     * @return ESP_ERR_INVALID_ARG if handle or rds_time_block is NULL,
+     *                            or UTC hour/minute is out of range.
      * @return ESP_ERR_TIMEOUT     if the slave does not respond.
      */
     esp_err_t opel_mid_set_time(opel_mid_handle_t handle,
