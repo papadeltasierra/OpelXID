@@ -2,6 +2,37 @@
 
 ESP-IDF component for driving Vauxhall/Opel MID and TID displays from an ESP32.
 
+## GPIO interface
+
+Each of the three bus lines uses separate IN and OUT GPIOs:
+
+| Bus line | IN GPIO | OUT GPIO |
+|---|---|---|
+| SDA | 1 | 2 |
+| SCL | 4 | 5 |
+| MRQ | 9 | 10 |
+
+IN pins sense the bus through a non-inverting, 3.3V-safe interface. Each OUT
+pin drives a 2N2222 pull-down transistor: **OUT high = bus low; OUT low = bus
+released/high**. External pull-ups raise released lines. See [WIRING.md](WIRING.md).
+
+The configuration API now uses `pin_sda_in`, `pin_sda_out`, `pin_scl_in`,
+`pin_scl_out`, `pin_mrq_in`, and `pin_mrq_out` instead of the three shared-pin
+fields. All six pins must be distinct. Example menuconfig settings likewise
+use separate `_IN` and `_OUT` suffixes. Run `idf.py reconfigure` before building
+an existing project so its generated configuration includes the new settings,
+then verify the six GPIO assignments in `idf.py menuconfig`.
+
+Examples target **ESP32-S3** and use the native USB Serial/JTAG console.
+GPIOs 9 and 10 are reserved for flash on typical original ESP32 boards, and
+GPIO 1 conflicts with their default UART console; use different assignments
+and console settings if targeting another board.
+
+GPIO regression tests for the ESP-IDF Unity test runner are in
+[components/opel_mid/test](components/opel_mid/test). They mock GPIOs to check
+initialization, output inversion, SDA release/ACK handling, and power-on
+feedback/error recovery without a connected display.
+
 ## Display variants
 
 Three display types are supported. They share the same 3-wire bus (SDA, SCL, MRQ)

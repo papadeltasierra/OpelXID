@@ -2,6 +2,49 @@
 
 This document describes how to physically connect an ESP32 to an Opel/Vauxhall MID or TID display via the factory radio socket.
 
+## Current interface: separate IN/OUT GPIOs
+
+The current driver uses six GPIOs, not the shared bidirectional GPIO interface
+described in the historical guide below.
+
+| Bus signal | ESP32-S3 IN | ESP32-S3 OUT |
+|---|---|---|
+| SDA | GPIO 1 | GPIO 2 |
+| SCL | GPIO 4 | GPIO 5 |
+| MRQ | GPIO 9 | GPIO 10 |
+
+For each bus line:
+
+- Connect OUT through a base-current-limiting resistor to a 2N2222 base.
+  Connect the emitter to common GND and the collector to the bus line.
+  Check the transistor's actual pinout; package pinouts vary.
+- OUT high turns the transistor on and pulls the bus low. OUT low turns it
+  off, releasing the line so the external bus pull-up can raise it high.
+  SDA is released this way during slave handshakes and ACKs; OUT remains
+  configured as an output.
+- Connect the bus to IN through a **non-inverting, 3.3V-safe input interface**
+  (a suitable level translator or correctly designed two-resistor divider).
+  IN high must mean bus high; IN low must mean bus low. The transistor only
+  protects the output path: **never connect a 5V bus directly to an IN GPIO**.
+- Keep all six GPIO assignments distinct, disable internal GPIO pulls, and
+  provide external bus pull-ups. Share GND between ESP32, transistors, input
+  interface, and display.
+
+The examples target ESP32-S3 and use the native USB Serial/JTAG console,
+leaving these GPIOs free. These assignments are not suitable for typical
+original ESP32 boards: GPIOs 9/10 are flash pins and GPIO 1 is normally UART TX.
+Verify pin availability on your specific board.
+
+Use the boardtest example to check both commanded bus levels and IN feedback.
+It logs OUT GPIO levels separately because they are inverted relative to
+the bus. There is no output-enable (OE) control for the transistor outputs.
+
+## Historical shared-pin wiring guide
+
+**The material below documents the former shared-GPIO level-shifter design.
+Its GPIO mappings, output wiring, and configuration instructions do not apply
+to the current driver. Use the separate IN/OUT interface above.**
+
 ## Overview
 
 The MID/TID display communicates via a 3-wire open-drain bus (SDA, SCL, MRQ) integrated into the factory radio connector, which provides: **GND, SDA, SCL, MRQ, D1, and no 5V output**. The display is powered externally by the vehicle; only signal lines are available at the radio socket.

@@ -16,16 +16,22 @@ static const char *TAG = "basic_text";
 #define DISPLAY_TYPE OPEL_MID_TYPE_TID_10
 #endif
 
-#define PIN_SDA  CONFIG_OPEL_DISPLAY_PIN_SDA
-#define PIN_SCL  CONFIG_OPEL_DISPLAY_PIN_SCL
-#define PIN_MRQ  CONFIG_OPEL_DISPLAY_PIN_MRQ
+#define PIN_SDA_IN  CONFIG_OPEL_DISPLAY_PIN_SDA_IN
+#define PIN_SDA_OUT CONFIG_OPEL_DISPLAY_PIN_SDA_OUT
+#define PIN_SCL_IN  CONFIG_OPEL_DISPLAY_PIN_SCL_IN
+#define PIN_SCL_OUT CONFIG_OPEL_DISPLAY_PIN_SCL_OUT
+#define PIN_MRQ_IN  CONFIG_OPEL_DISPLAY_PIN_MRQ_IN
+#define PIN_MRQ_OUT CONFIG_OPEL_DISPLAY_PIN_MRQ_OUT
 
 void app_main(void)
 {
     opel_mid_config_t config = {
-        .pin_sda = (gpio_num_t)PIN_SDA,
-        .pin_scl = (gpio_num_t)PIN_SCL,
-        .pin_mrq = (gpio_num_t)PIN_MRQ,
+        .pin_sda_in = (gpio_num_t)PIN_SDA_IN,
+        .pin_sda_out = (gpio_num_t)PIN_SDA_OUT,
+        .pin_scl_in = (gpio_num_t)PIN_SCL_IN,
+        .pin_scl_out = (gpio_num_t)PIN_SCL_OUT,
+        .pin_mrq_in = (gpio_num_t)PIN_MRQ_IN,
+        .pin_mrq_out = (gpio_num_t)PIN_MRQ_OUT,
         .type    = DISPLAY_TYPE,
     };
 

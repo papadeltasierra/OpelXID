@@ -22,29 +22,47 @@ choice OPEL_DISPLAY_TYPE
 
 endchoice
 
-config OPEL_DISPLAY_PIN_SDA
-    int "SDA (Data) GPIO Pin"
-    default 21
+config OPEL_DISPLAY_PIN_SDA_IN
+    int "SDA IN GPIO Pin"
+    default 1
     range 0 39
     help
-        GPIO pin for SDA (serial data line).
-        Must be open-drain capable.
+        Non-inverting, 3.3V-safe SDA bus-level input.
 
-config OPEL_DISPLAY_PIN_SCL
-    int "SCL (Clock) GPIO Pin"
-    default 22
+config OPEL_DISPLAY_PIN_SDA_OUT
+    int "SDA OUT GPIO Pin"
+    default 2
     range 0 39
     help
-        GPIO pin for SCL (serial clock line).
-        Must be open-drain capable.
+        2N2222 base drive: GPIO high pulls SDA low; GPIO low releases SDA.
 
-config OPEL_DISPLAY_PIN_MRQ
-    int "MRQ (Master Request) GPIO Pin"
-    default 23
+config OPEL_DISPLAY_PIN_SCL_IN
+    int "SCL IN GPIO Pin"
+    default 4
     range 0 39
     help
-        GPIO pin for MRQ (master request line).
-        Must be open-drain capable.
+        Non-inverting, 3.3V-safe MRQ bus-level input.
+
+config OPEL_DISPLAY_PIN_SCL_OUT
+    int "SCL OUT GPIO Pin"
+    default 5
+    range 0 39
+    help
+        2N2222 base drive: GPIO high pulls SCL low; GPIO low releases SCL.
+
+config OPEL_DISPLAY_PIN_MRQ_IN
+    int "MRQ IN GPIO Pin"
+    default 9
+    range 0 39
+    help
+        Non-inverting, 3.3V-safe MRQ bus-level input.
+
+config OPEL_DISPLAY_PIN_MRQ_OUT
+    int "MRQ OUT GPIO Pin"
+    default 10
+    range 0 39
+    help
+        2N2222 base drive: GPIO high pulls MRQ low; GPIO low releases MRQ.
 
 config OPEL_DISPLAY_WAIT_FOR_ANTENNA_POWER
     bool "Wait for antenna power before sending power-on"

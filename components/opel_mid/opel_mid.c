@@ -60,20 +60,20 @@ struct opel_mid_dev_t
 
 static inline void pin_drive(gpio_num_t pin, uint32_t level)
 {
-    gpio_set_level(pin, level);
-    gpio_set_direction(pin, GPIO_MODE_INPUT_OUTPUT);
+    /* The 2N2222 inverts the GPIO level and only sinks bus current. */
+    ESP_ERROR_CHECK(gpio_set_level(pin, !level));
 }
 
-static inline void sda_high(const opel_mid_config_t *c) { pin_drive(c->pin_sda, 1); }
-static inline void sda_low(const opel_mid_config_t *c) { pin_drive(c->pin_sda, 0); }
-static inline void sda_release(const opel_mid_config_t *c) { gpio_set_direction(c->pin_sda, GPIO_MODE_INPUT); }
-static inline void scl_high(const opel_mid_config_t *c) { pin_drive(c->pin_scl, 1); }
-static inline void scl_low(const opel_mid_config_t *c) { pin_drive(c->pin_scl, 0); }
-static inline void mrq_high(const opel_mid_config_t *c) { pin_drive(c->pin_mrq, 1); }
-static inline void mrq_low(const opel_mid_config_t *c) { pin_drive(c->pin_mrq, 0); }
-static inline int get_sda(const opel_mid_config_t *c) { return gpio_get_level(c->pin_sda); }
-static inline int get_scl(const opel_mid_config_t *c) { return gpio_get_level(c->pin_scl); }
-static inline int get_mrq(const opel_mid_config_t *c) { return gpio_get_level(c->pin_mrq); }
+static inline void sda_high(const opel_mid_config_t *c) { pin_drive(c->pin_sda_out, 1); }
+static inline void sda_low(const opel_mid_config_t *c) { pin_drive(c->pin_sda_out, 0); }
+static inline void sda_release(const opel_mid_config_t *c) { sda_high(c); }
+static inline void scl_high(const opel_mid_config_t *c) { pin_drive(c->pin_scl_out, 1); }
+static inline void scl_low(const opel_mid_config_t *c) { pin_drive(c->pin_scl_out, 0); }
+static inline void mrq_high(const opel_mid_config_t *c) { pin_drive(c->pin_mrq_out, 1); }
+static inline void mrq_low(const opel_mid_config_t *c) { pin_drive(c->pin_mrq_out, 0); }
+static inline int get_sda(const opel_mid_config_t *c) { return gpio_get_level(c->pin_sda_in); }
+static inline int get_scl(const opel_mid_config_t *c) { return gpio_get_level(c->pin_scl_in); }
+static inline int get_mrq(const opel_mid_config_t *c) { return gpio_get_level(c->pin_mrq_in); }
 
 static esp_err_t expect_bus_levels(const opel_mid_config_t *cfg,
                                    int expected_sda,
@@ -243,7 +243,7 @@ static esp_err_t bus_start(const opel_mid_config_t *cfg)
  *       5. Set SCL low, hold ≥ 50 µs (TSCLLmin)
  *       6. Wait Th (≥ 5 µs) for hold before next bit\n *
  * After all 8 bits, perform ACK cycle (§Bestätigung am Ende des Bytes):
- *       7. Release SDA (input mode; external pull-up raises the line)
+ *       7. Release SDA (transistor off; external pull-up raises the line)
  *       8. Set SCL high
  *       9. Wait ≥ 50 µs, then read SDA:\n *          – SDA low = ACK (parity OK)\n *          – SDA high = NACK (parity error)\n *      10. Set SCL low
  *      11. SDA remains at slave's control momentarily, then revert to low\n *
@@ -293,7 +293,7 @@ static esp_err_t bus_send_byte(const opel_mid_config_t *cfg,
 
     /* ── ACK cycle ─────────────────────────────────────────────────────────── */
 
-    /* 7. (3) Release SDA (input mode) */
+    /* 7. (3) Release SDA (transistor off) */
     sda_release(cfg);
     ets_delay_us(T_ACK_CONTROL_US); /* Allow slave to take control of SDA */
 
@@ -416,7 +416,35 @@ esp_err_t opel_mid_init(const opel_mid_config_t *config,
 {
     if (!config || !out_handle)
     {
+        ESP_LOGE(TAG, "Init requires config and out_handle");
         return ESP_ERR_INVALID_ARG;
+    }
+
+    const gpio_num_t input_pins[] = {
+        config->pin_sda_in, config->pin_scl_in, config->pin_mrq_in};
+    const gpio_num_t output_pins[] = {
+        config->pin_sda_out, config->pin_scl_out, config->pin_mrq_out};
+    uint64_t input_mask = 0;
+    uint64_t output_mask = 0;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        if (!GPIO_IS_VALID_GPIO(input_pins[i]) ||
+            !GPIO_IS_VALID_OUTPUT_GPIO(output_pins[i]))
+        {
+            ESP_LOGE(TAG, "Invalid GPIO pair: IN=%d OUT=%d",
+                     input_pins[i], output_pins[i]);
+            return ESP_ERR_INVALID_ARG;
+        }
+        uint64_t input_bit = 1ULL << input_pins[i];
+        uint64_t output_bit = 1ULL << output_pins[i];
+        if (input_bit == output_bit ||
+            ((input_mask | output_mask) & (input_bit | output_bit)))
+        {
+            ESP_LOGE(TAG, "All six IN/OUT GPIOs must be distinct");
+            return ESP_ERR_INVALID_ARG;
+        }
+        input_mask |= input_bit;
+        output_mask |= output_bit;
     }
 
     struct opel_mid_dev_t *dev = calloc(1u, sizeof(*dev));
@@ -440,13 +468,9 @@ esp_err_t opel_mid_init(const opel_mid_config_t *config,
         dev->data_bytes = OPEL_MID_DATA_BYTES_10;
     }
 
-    /* Configure all three lines as inputs before explicitly driving idle-high.
-     * The display supplies pull-up resistors on the slave side (§Elektrische
-     * Daten: High > 4 V, Low < 1 V). */
+    /* Disable outputs before preloading the transistor-off level. */
     gpio_config_t io = {
-        .pin_bit_mask = (1ULL << config->pin_sda) |
-                        (1ULL << config->pin_scl) |
-                        (1ULL << config->pin_mrq),
+        .pin_bit_mask = input_mask | output_mask,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -456,19 +480,39 @@ esp_err_t opel_mid_init(const opel_mid_config_t *config,
     esp_err_t ret = gpio_config(&io);
     if (ret != ESP_OK)
     {
+        ESP_LOGE(TAG, "Input GPIO configuration failed: %s", esp_err_to_name(ret));
         free(dev);
         return ret;
     }
 
-    sda_high(config);
-    scl_high(config);
-    mrq_high(config);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        ret = gpio_set_level(output_pins[i], 0);
+        if (ret != ESP_OK)
+        {
+            ESP_LOGE(TAG, "GPIO %d idle initialization failed: %s",
+                     output_pins[i], esp_err_to_name(ret));
+            free(dev);
+            return ret;
+        }
+    }
+    io.pin_bit_mask = output_mask;
+    io.mode = GPIO_MODE_OUTPUT;
+    ret = gpio_config(&io);
+    if (ret != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Output GPIO configuration failed: %s", esp_err_to_name(ret));
+        free(dev);
+        return ret;
+    }
 
     *out_handle = dev;
-    ESP_LOGI(TAG, "Init OK: type=%s addr=0x%02X pins SDA=%d SCL=%d MRQ=%d",
+    ESP_LOGI(TAG, "Init OK: type=%s addr=0x%02X pins IN/OUT SDA=%d/%d SCL=%d/%d MRQ=%d/%d",
              config->type == OPEL_MID_TYPE_TID_8 ? "TID-8" : "TID-10",
              dev->addr,
-             config->pin_sda, config->pin_scl, config->pin_mrq);
+             config->pin_sda_in, config->pin_sda_out,
+             config->pin_scl_in, config->pin_scl_out,
+             config->pin_mrq_in, config->pin_mrq_out);
     return ESP_OK;
 }
 
@@ -572,14 +616,13 @@ esp_err_t opel_mid_power_on(opel_mid_handle_t handle)
     sda_high(cfg);
     scl_high(cfg);
     mrq_high(cfg);
+    ets_delay_us(T_POWER_ON_T2_US);
     ret = expect_bus_levels(cfg, 1, 1, 1, "power-on step 3 all-high check");
     if (ret != ESP_OK)
     {
         bus_reset_to_idle(cfg);
         return ret;
     }
-    ets_delay_us(T_POWER_ON_T2_US);
-
     sda_low(cfg);
     ets_delay_us(T_POWER_ON_T2_US);
     ret = expect_bus_levels(cfg, 0, 1, 1, "power-on step 4 SDA-low check");
@@ -813,26 +856,27 @@ esp_err_t opel_mid_set_time(opel_mid_handle_t handle,
 {
     if (!handle || !rds_time_block)
     {
+        ESP_LOGE(TAG, "Time sync requires handle and RDS time block");
         return ESP_ERR_INVALID_ARG;
     }
 
     struct opel_mid_dev_t *dev = handle;
     const opel_mid_config_t *cfg = &dev->config;
 
-    /* Decode 4-byte RDS time block into components */
-    uint8_t offset_byte = rds_time_block[0] & 0x1F;
-    uint8_t mjd_bits_16_14 = (rds_time_block[0] >> 5) & 0x07;
-    uint8_t utc_minute = rds_time_block[1] & 0x3F;
-    uint8_t mjd_bits_13_12 = (rds_time_block[1] >> 6) & 0x03;
-    uint8_t utc_hour = rds_time_block[2] & 0x1F;
-    uint8_t mjd_bits_11_9 = (rds_time_block[2] >> 5) & 0x07;
-    uint8_t mjd_bits_8_1 = rds_time_block[3];
-
-    /* Reconstruct 17-bit MJD from scattered bits */
-    uint32_t mjd = ((uint32_t)mjd_bits_16_14 << 14) |
-                   ((uint32_t)mjd_bits_13_12 << 12) |
-                   ((uint32_t)mjd_bits_11_9 << 9) |
-                   ((uint32_t)mjd_bits_8_1 << 1);
+    /* Packed clock-time fields, MSB first, with six trailing padding bits. */
+    uint32_t mjd = ((uint32_t)rds_time_block[0] << 9) |
+                   ((uint32_t)rds_time_block[1] << 1) |
+                   (rds_time_block[2] >> 7);
+    uint8_t utc_hour = (rds_time_block[2] >> 2) & 0x1Fu;
+    uint8_t utc_minute = (uint8_t)(((rds_time_block[2] & 0x03u) << 4) |
+                                  (rds_time_block[3] >> 4));
+    uint8_t offset_byte = (uint8_t)(((rds_time_block[3] & 0x0Fu) << 2) |
+                                   (rds_time_block[4] >> 6));
+    if (utc_hour > 23u || utc_minute > 59u)
+    {
+        ESP_LOGE(TAG, "Invalid RDS UTC time: %02u:%02u", utc_hour, utc_minute);
+        return ESP_ERR_INVALID_ARG;
+    }
 
     /* Decode offset: sign bit in bit 5, value in bits[4:0] */
     int8_t local_offset_half_hours = (int8_t)((offset_byte & 0x20) ? -(offset_byte & 0x1F) : (offset_byte & 0x1F));

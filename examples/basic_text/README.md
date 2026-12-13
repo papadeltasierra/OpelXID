@@ -24,12 +24,13 @@ This is ideal for understanding the basic API and validating hardware wiring.
 
 ```bash
 cd examples/basic_text
+idf.py set-target esp32s3
 
 # Open configuration menu (optional, to change GPIO pins or display type)
 idf.py menuconfig
 # Navigate: OpelXID Basic Text Configuration
 # - Select display type (TID-8 or TID-10/MID)
-# - Set GPIO pins if different from defaults (21=SDA, 22=SCL, 23=MRQ)
+# - Set separate IN/OUT pins (SDA=1/2, SCL=4/5, MRQ=9/10)
 
 # Build the project
 idf.py build
@@ -45,9 +46,13 @@ idf.py monitor
 ### Default Configuration
 
 - **Display Type**: TID-10/MID (10-digit display)
-- **GPIO Pins**: SDA=21, SCL=22, MRQ=23
+- **Target / Console**: ESP32-S3 / native USB Serial/JTAG
+- **GPIO Pins (IN/OUT)**: SDA=1/2, SCL=4/5, MRQ=9/10
 
-These defaults work with the standard OpelXID wiring. Adjust via `idf.py menuconfig` if needed.
+OUT high pulls the bus low through a 2N2222; OUT low releases it high.
+IN pins require non-inverting, 3.3V-safe bus feedback. Adjust via
+`idf.py menuconfig` if needed. Existing shared-pin settings must be replaced
+with the six `_IN`/`_OUT` settings.
 
 ## Expected Output
 

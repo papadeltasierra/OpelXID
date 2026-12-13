@@ -1,24 +1,45 @@
 menu "OpelXID Board Test Configuration"
 
-config OPEL_BOARDTEST_PIN_SDA
-    int "SDA GPIO Pin"
+config OPEL_BOARDTEST_PIN_SDA_IN
+    int "SDA IN GPIO Pin"
+    default 1
+    range 0 39
+    help
+        Non-inverting, 3.3V-safe SDA bus-level input.
+
+config OPEL_BOARDTEST_PIN_SDA_OUT
+    int "SDA OUT GPIO Pin"
+    default 2
+    range 0 39
+    help
+        2N2222 base drive: GPIO high pulls SDA low; GPIO low releases SDA.
+
+config OPEL_BOARDTEST_PIN_SCL_IN
+    int "SCL IN GPIO Pin"
+    default 4
+    range 0 39
+    help
+        Non-inverting, 3.3V-safe SCL bus-level input.
+
+config OPEL_BOARDTEST_PIN_SCL_OUT
+    int "SCL OUT GPIO Pin"
+    default 5
+    range 0 39
+    help
+        2N2222 base drive: GPIO high pulls SCL low; GPIO low releases SCL.
+
+config OPEL_BOARDTEST_PIN_MRQ_IN
+    int "MRQ IN GPIO Pin"
     default 9
     range 0 39
     help
-        GPIO pin connected to SDA channel of your level shifter / display harness.
+        Non-inverting, 3.3V-safe MRQ bus-level input.
 
-config OPEL_BOARDTEST_PIN_SCL
-    int "SCL GPIO Pin"
-    default 11
+config OPEL_BOARDTEST_PIN_MRQ_OUT
+    int "MRQ OUT GPIO Pin"
+    default 10
     range 0 39
     help
-        GPIO pin connected to SCL channel of your level shifter / display harness.
-
-config OPEL_BOARDTEST_PIN_MRQ
-    int "MRQ GPIO Pin"
-    default 13
-    range 0 39
-    help
-        GPIO pin connected to MRQ channel of your level shifter / display harness.
+        2N2222 base drive: GPIO high pulls MRQ low; GPIO low releases MRQ.
 
 endmenu

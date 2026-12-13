@@ -33,13 +33,13 @@ The demonstration offers an interactive menu with five demonstrations:
 
 ```bash
 cd examples/demonstration
+idf.py set-target esp32s3
 
 # Open configuration menu to match your hardware
 idf.py menuconfig
 # Navigate: OpelXID Demonstration Configuration
 # - Select display type (TID-8 or TID-10/MID)
-# - Set GPIO pins to match your wiring (defaults: 21=SDA, 22=SCL, 23=MRQ)
-# - Optionally enable and assign a GPIO for level shifter OE control
+# - Set separate IN/OUT pins (SDA=1/2, SCL=4/5, MRQ=9/10)
 
 # Build the project
 idf.py build
@@ -55,10 +55,26 @@ idf.py monitor
 ### Default Configuration
 
 - **Display Type**: TID-10/MID (10-digit display)
-- **GPIO Pins**: SDA=21, SCL=22, MRQ=23
-- **Level Shifter OE**: Disabled by default; optionally drive it from GPIO 18
+- **Target / Console**: ESP32-S3 / native USB Serial/JTAG
+- **GPIO Pins (IN/OUT)**: SDA=1/2, SCL=4/5, MRQ=9/10
 
-Modify via `idf.py menuconfig` if your hardware differs.
+OUT high pulls the bus low through a 2N2222; OUT low releases it high.
+IN pins require non-inverting, 3.3V-safe bus feedback. Modify via
+`idf.py menuconfig` if your hardware differs. Existing shared-pin settings
+must be replaced with the six `_IN`/`_OUT` settings.
+
+For an existing ESP32-S3 build, regenerate the configuration after updating
+the GPIO interface:
+
+```bash
+idf.py reconfigure
+idf.py build
+```
+
+This preserves unrelated settings and adds the new IN/OUT defaults. A plain
+build can otherwise use a stale generated configuration and fail with
+`CONFIG_OPEL_DISPLAY_PIN_*_IN` / `*_OUT` undeclared errors. Verify the six pins
+in `idf.py menuconfig` before flashing.
 
 ## Interactive Menu
 
@@ -121,8 +137,16 @@ System UTC time set to 2026-08-06T12:51:00Z
 Stored UTC offset: +01:00 (3600 seconds)
 
 opelxid> time-sync
-Time sync sent: MJD=61257 UTC=2026-08-06T12:51:00Z offset=+01:00
+Time sync sent (clock payload): [0x77 0xA4 0xB3 0x30 0x80]
+  MJD=61257 UTC=2026-08-06T12:51:00Z offset=+01:00
 ```
+
+The demo supplies the same packed five-byte clock-time payload as Zafira:
+17-bit MJD, 5-bit UTC hour, 6-bit UTC minute, 1-bit offset sign, and 5-bit
+half-hour offset magnitude, followed by six zero padding bits. This is not
+raw RDS block data. The library converts it into the display frame, preserving
+odd MJD dates and negative UTC offsets. The function signature is unchanged,
+but callers must supply five bytes rather than the former four-byte layout.
 
 ## See Also
 
